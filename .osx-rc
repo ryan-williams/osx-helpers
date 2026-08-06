@@ -146,6 +146,13 @@ latest_screenshot() {
 export -f latest_screenshot
 defn lsh latest_screenshot
 
+latest_screenshot_copy() {
+  latest_screenshot | tee_copy
+}
+export -f latest_screenshot_copy
+defn lsy latest_screenshot_copy
+defn lshy latest_screenshot_copy
+
 open_latest_screenshot() {
     open "$@" "$(latest_screenshot)"
 }
