@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Open URL(s) in a specific Chrome profile, resolved via `chrome-profiles` (dir, name, or email substring).
+
+set -euo pipefail
+
+if [ $# -lt 2 ]; then
+  echo "Usage: $(basename "$0") <profile-query> <url> [url...]" >&2
+  exit 1
+fi
+query="$1"; shift
+
+profiles="$(chrome-profiles -aj "$query")"
+# An exact dir/name/email match beats substring matches (e.g. "Profile 1" vs. "Profile 13")
+matches="$(jq -r --arg q "$query" '
+  ($q | ascii_downcase) as $q
+  | map(select([.dir, .name, .email] | map(. // "" | ascii_downcase) | index($q) != null)) as $exact
+  | (if $exact != [] then $exact else . end)[]
+  | [.dir, .name // "-", .email // "-"] | @tsv
+' <<<"$profiles")"
+
+if [ "$(wc -l <<<"$matches")" -ne 1 ]; then
+  echo "Multiple profiles match '$query':" >&2
+  echo "$matches" >&2
+  exit 1
+fi
+
+IFS=$'\t' read -r dir name email <<<"$matches"
+echo "Opening in $dir ($name, $email)" >&2
+open -na "Google Chrome" --args --profile-directory="$dir" "$@"

@@ -1,0 +1,136 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["click", "utz"]
+# ///
+"""Map Claude-in-Chrome MCP `deviceId`s to Chrome profiles (name + account email).
+
+`list_connected_browsers` reports opaque names ("Browser 1", "Browser 2", ...), so
+there's no way to tell which profile an MCP browser is from — a login or purchase
+can silently land in the wrong account. Both halves of the join are on disk:
+
+- `<profile>/Local Extension Settings/<ext-id>/`: LevelDB holding the extension's
+  `bridgeDeviceId` (the `deviceId` the MCP reports) and its `displayName`.
+- `<chrome-dir>/Local State`: `profile.info_cache`, mapping profile dir -> name +
+  account email.
+
+Values are read by scanning for the `bridgeDeviceId` key and taking the following
+UUID: the `.ldb` files are Snappy-compressed, so a real LevelDB reader would be
+sturdier, but key/value adjacency survives compression here and this needs no
+non-stdlib reader. Later writes win (`.log` is newer than compacted `.ldb`).
+
+Chrome does NOT have to be running: this is a filesystem read, and it also lists
+profiles that aren't currently connected to any MCP session.
+"""
+import json
+import re
+import sys
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+from click import argument, command, option
+
+err = partial(print, file=sys.stderr)
+
+EXT_ID = 'fcoeoabgfenejglbffodgkkbkcdhcgfn'  # Claude in Chrome
+UUID = rb'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+CHROME_DIRS = [
+    '~/Library/Application Support/Google/Chrome',  # macOS
+    '~/.config/google-chrome',                      # Linux
+]
+
+
+@dataclass
+class Profile:
+    dir: str
+    name: str | None
+    email: str | None
+    device_id: str | None
+    display_name: str | None
+
+    @property
+    def row(self) -> list[str]:
+        return [self.device_id or '—', self.dir, self.name or '—', self.email or '—', self.display_name or '—']
+
+    def matches(self, query: str) -> bool:
+        q = query.lower()
+        return any(q in (f or '').lower() for f in (self.dir, self.name, self.email, self.device_id, self.display_name))
+
+
+def chrome_dir() -> Path:
+    for d in CHROME_DIRS:
+        p = Path(d).expanduser()
+        if p.is_dir():
+            return p
+    raise FileNotFoundError(f"no Chrome dir found; tried: {', '.join(CHROME_DIRS)}")
+
+
+def read_extension_state(ext_dir: Path) -> tuple[str | None, str | None]:
+    """(device_id, display_name) from an extension's LevelDB dir; last write wins."""
+    found: tuple[str | None, str | None] = (None, None)
+    for f in sorted(ext_dir.iterdir()):
+        if f.name in ('LOCK', 'LOG', 'LOG.old', 'CURRENT') or f.name.startswith('MANIFEST'):
+            continue
+        try:
+            b = f.read_bytes()
+        except OSError as e:
+            err(f'{f}: {e}')
+            continue
+        # Snappy can split the key into a back-reference plus a literal tail, leaving only `viceId` verbatim.
+        for m in re.finditer(rb'(?:bridgeDeviceId|viceId)', b):
+            window = b[m.end():m.end() + 80]
+            uuid = re.search(UUID, window)
+            if not uuid:
+                continue
+            name = re.search(rb'isplayName.{0,40}?"([ -~]{1,40}?)"', window, re.S)
+            found = (uuid.group().decode(), name.group(1).decode() if name else None)
+    return found
+
+
+def load(ext_id: str, all_profiles: bool) -> list[Profile]:
+    root = chrome_dir()
+    info = json.loads((root / 'Local State').read_text()).get('profile', {}).get('info_cache', {})
+    profiles = []
+    for d in sorted(root.iterdir()):
+        if not (d / 'Preferences').is_file():
+            continue  # not a profile dir
+        ext_dir = d / 'Local Extension Settings' / ext_id
+        device_id, display_name = read_extension_state(ext_dir) if ext_dir.is_dir() else (None, None)
+        if not device_id and not all_profiles:
+            continue
+        meta = info.get(d.name, {})
+        profiles.append(Profile(d.name, meta.get('name'), meta.get('user_name') or None, device_id, display_name))
+    return profiles
+
+
+@command(help=__doc__.split('\n\n')[0])
+@option('-a', '--all-profiles', is_flag=True, help="Include profiles the extension isn't installed in")
+@option('-i', '--ids-only', is_flag=True, help='Print bare deviceIds (one per line), for scripting')
+@option('-j', '--json', 'as_json', is_flag=True, help='Emit JSON')
+@option('-x', '--extension-id', default=EXT_ID, help=f'Chrome extension to read (default: Claude in Chrome, {EXT_ID})')
+@argument('query', required=False)
+def main(all_profiles: bool, ids_only: bool, as_json: bool, extension_id: str, query: str | None):
+    profiles = load(extension_id, all_profiles)
+    if query:
+        profiles = [p for p in profiles if p.matches(query)]
+        if not profiles:
+            err(f'no profile matching {query!r}')
+            sys.exit(1)
+    if ids_only:
+        for p in profiles:
+            if p.device_id:
+                print(p.device_id)
+        return
+    if as_json:
+        print(json.dumps([p.__dict__ for p in profiles], indent=2))
+        return
+    header = ['DEVICE_ID', 'PROFILE', 'NAME', 'EMAIL', 'DISPLAY_NAME']
+    rows = [header] + [p.row for p in profiles]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(header))]
+    for r in rows:
+        print('  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
+
+
+if __name__ == '__main__':
+    main()
