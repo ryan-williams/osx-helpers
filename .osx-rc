@@ -50,6 +50,8 @@ export -f open_chrome_latest
 defn ocl open_chrome_latest
 defn olc open_chrome_latest
 defn chrm chrome
+defn co chrome-open
+defn chro chrome-open
 
 append_to_path "$HOME/Library/Android/sdk/platform-tools"
 
@@ -277,8 +279,10 @@ fi
 
 alias ibrew='arch -x86_64 /usr/local/bin/brew'
 
-export OPENBLAS="$(brew --prefix openblas)"
-export OPENSSL_ROOT_DIR="$(brew --prefix openssl)"
+# Static `$(brew --prefix <formula>)` equivalents; the `opt` symlinks are brew's
+# stable interface, and each `brew --prefix` fork costs ~0.15s
+export OPENBLAS="${HOMEBREW_PREFIX:-/opt/homebrew}/opt/openblas"
+export OPENSSL_ROOT_DIR="${HOMEBREW_PREFIX:-/opt/homebrew}/opt/openssl"
 
 export PYTHON_CONFIGURE_OPTS="--build=aarch64-apple-darwin20.5.0"
 export CONDA_ROOT=/opt/homebrew/Caskroom/mambaforge

@@ -33,8 +33,18 @@ alias blv="brew list --versions"
 alias bv="brew list --versions"
 
 prepend_to_path "/usr/local/bin" "/usr/local/sbin"  # For brew
+
+# `brew shellenv` normally exports this; derive it statically rather than fork brew
+if [ -z "$HOMEBREW_PREFIX" ]; then
+  if [ -d /opt/homebrew ]; then
+    export HOMEBREW_PREFIX=/opt/homebrew
+  elif [ -d /usr/local/Homebrew ]; then
+    export HOMEBREW_PREFIX=/usr/local
+  fi
+fi
+
 if which-exists brew; then
-  export cellar=$(brew --prefix)/Cellar
+  export cellar="$HOMEBREW_PREFIX/Cellar"
 fi
 
 export ul=/usr/local
