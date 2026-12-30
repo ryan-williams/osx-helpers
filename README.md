@@ -12,7 +12,6 @@ macOS aliases and scripts. Mac-only submodule of [runsascoded/.rc].
 | `open_finder [path…]` (`of`) | Open Finder at the given paths (files resolve to their parent directory) |
 | `restart-collectd`, `restart-influxdb` | Restart those Homebrew services |
 | `xcode-escape` | Escape stdin or files as a multi-line C string literal |
-| `brew-switch-version` | Obsolete: relies on `brew versions`, which Homebrew removed |
 
 [`.osx-rc`]: .osx-rc
 [`.brew-rc`]: .brew-rc
